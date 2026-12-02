@@ -1,8 +1,8 @@
 name: 刷步数
 
 on:
-  schedule:
-    - cron: '13 2 * * *'
+  # GitHub 自带的 schedule 只支持 UTC，且高峰期可能排队延迟数小时。
+  # 定时触发改为 cron-job.org 按北京时间调用 GitHub API 触发 workflow_dispatch。
   workflow_dispatch:
 
 jobs:
@@ -14,6 +14,8 @@ jobs:
         uses: actions/checkout@v5
         with:
           token: ${{ secrets.PAT }} #此处PAT需要申请，教程详见：README
+      - name: 打印触发时间（北京时间）
+        run: TZ=Asia/Shanghai date '+触发时间(北京时间): %Y-%m-%d %H:%M:%S'
       - name: Update system and install zsh
         run: |
           sudo -E apt-get -qq update

@@ -112,27 +112,52 @@
 
 #### 注意 **#** 分隔的账号和密码数量必须匹配，否则将跳过执行
 
-### 四、自定义启动时间
+### 四、自定义启动时间（cron-job.org 北京时间定时）
 
-#### 两种方式自定义启动时间
+GitHub Actions 自带的 `schedule` **只支持 UTC**，并且 0 点前后是执行高峰，经常排队延迟一两个小时，无法可靠地按北京时间运行。现在改为用免费的 [cron-job.org](https://cron-job.org/) 直接调用 GitHub API 触发工作流，时区选 `Asia/Shanghai`，填的就是北京时间。
 
-##### 1、添加名为 `CRON_HOURS` 的Variables变量 `Settings-->Secrets and variables-->Actions-->New repository variables` 注意不是Secret
-- 快捷跳转地址 [https://github.com/${你的github用户名}/mimotion/settings/variables/actions](../../settings/variables/actions)
-  - 填写自动执行的时间，单位为小时，此处需要设置UTC时间，例如设置 `0,2,4,6,8,14` 则会在北京时间 `8,10,12,14,16,22` 点触发执行
-- 添加完成后可以在Actions中手动触发：`Random Cron` 来触发替换，或者等下一次定时执行时它将会自动替换。
+#### 1、GitHub 端准备
 
-##### 2、编辑 **.github/workflows/run.yml** 中的cron表达式
-  - cron表达式格式如下: `分 小时 日期 月份 年份`
-  - github actions中执行时间为UTC时间，即**北京时间-8**，如果需要每天`8，10，12，14，16，22`点执行，则设置cron为`0 0,2,4,6,8,14 * * *`
-  ```yaml
-  on:
-    schedule:
-      - cron: '0 0,2,4,6,8,14 * * *'
-  ```
-  - **注意** 如果已添加 `CRON_HOURS` 变量，则修改此文件的cron表达式会失效，在下次执行 `Random Cron` 后表达式中小时的部分会被覆盖为 `CRON_HOURS` 配置的值
+- 确认 fork 仓库的 Actions 已启用（见第五节），并且 `run.yml` 已在默认分支上（本项目已把 `schedule` 移除，只保留 `workflow_dispatch`）。
+- 单独创建一个 Fine-grained token 给 cron-job.org 用，**不要复用仓库里的 `PAT` Secret**：
+  - 地址：[https://github.com/settings/personal-access-tokens/new](https://github.com/settings/personal-access-tokens/new)
+  - `Repository access` 选择 `Only select repositories`，只勾选你的 mimotion fork
+  - `Repository permissions` 里把 `Actions` 设为 `Read and write`（触发 `workflow_dispatch` 只需要这个权限）
+  - 有效期建议设短一些（如 90 天），到期记得续期
+- 这个 token 只用于 cron-job.org 调用 GitHub API，**不需要**添加到 GitHub Secrets。
 
-- 注意以上两种方式二选一即可，推荐直接使用方式1，变量值填写的是逗号分隔的数字，别乱填别的报错别找我！
-- github actions 0点为执行高峰，排队可能会延后一两小时才执行，建议直接从2开始
+#### 2、cron-job.org 端配置
+
+- 注册 / 登录 https://cron-job.org/en/ ，点击创建 cronjob：
+  - **Title**：随意，例如 `mimotion 刷步数`
+  - **Address**：
+    ```
+    https://api.github.com/repos/<你的用户名>/<仓库名>/actions/workflows/run.yml/dispatches
+    ```
+  - **Request method**：`POST`
+  - 进入 **Advanced / 进阶** 设置：
+    - **Time zone**：`Asia/Shanghai`（关键，这样下面的 cron 就是北京时间）
+    - **HTTP headers** 逐条添加：
+      | 名称 | 值 |
+      |---|---|
+      | `Accept` | `application/vnd.github+json` |
+      | `Authorization` | `Bearer <上一步生成的token>` |
+      | `X-GitHub-Api-Version` | `2026-03-10` |
+      | `Content-Type` | `application/json` |
+    - **Request body / 请求体**：
+      ```json
+      {"ref":"master"}
+      ```
+      `ref` 填你的默认分支名（不确定就在仓库首页看分支下拉框）。
+  - **Schedule**：自定义，按北京时间设置。例如每天 `8,10,12,14,16,22` 点整执行，填 `0 8,10,12,14,16,22 * * *`；如果界面是勾选式，就勾选对应小时、分钟选 `0`。
+  - 可以打开 `Save responses` 方便排查，GitHub 成功时返回 `200`（带 workflow_run_id）。
+- 保存后先点 `Run now` / `Test` 测试，然后去仓库 Actions 确认 `刷步数` 多了一条 `workflow_dispatch` 记录。
+
+#### 3、几个说明
+
+- 原来的 `CRON_HOURS` Variable 和 `Random Cron` 工作流都不再需要；`cron_change_time` 现在只记录每次执行的时间，不再改写 `run.yml`。
+- 根据 cron-job.org 的服务条款，header / body 里的 token 属于用户自己保管的敏感信息，所以务必用权限最小、有效期短的专用 token。
+- cron-job.org 也可能有秒级到几十秒的延迟，但不会像 GitHub `schedule` 那样排队数小时。
 
 ### 五、手动触发测试工作流
 
@@ -155,12 +180,11 @@
 
 ## 注意事项
 
-1. 默认每天运行6+次，由run.yml中的cron控制，分钟为随机值，执行后自动更新分钟值，随机后可能当前整点二次执行，例如：8:05分执行后，分钟值随机为50，则会在8:50再次执行。
-- 如果配置了 `CRON_HOURS` Variable变量，则脚本将自动判断，例如8:05分执行后，将从小时中剔除8，即8:00-8:59都不会再重复执行，避免随机的步数混乱。
+1. 每天运行几次完全由 cron-job.org 的 Schedule 决定（时区选 `Asia/Shanghai`，填的就是北京时间），`run.yml` 里已没有 `schedule`，不用担心 UTC 换算或同一小时重复执行。
 
 2. 多账户的数量和密码请一定要对上 不然无法使用!!!
 
-3. 启动时间得是UTC时间!
+3. cron-job.org 里时区选 `Asia/Shanghai`，不需要再手动换算成 UTC；如果改用其他定时服务，才需要把北京时间减 8 小时。
 
 4. 如果支付宝没有更新步数，到小米运动->设置->账号->注销账号->清空数据，然后重新登录，重新绑定第三方。建议去开头提到的网站测试账号是否正常
 
@@ -172,34 +196,26 @@
 
 8. 最大步数和最小步数随着时间增长，10点执行时范围为10/22 \* 18000 ~ 10/22 \* 25000：8181 ~ 11363，以此类推，在北京时间22点达到最大值，即22点执行时随机步数的范围为18000-25000之间。要修改这个范围可以修改CONFIG中的MIN_STEP和MAX_STEP。
 
-9. cron的执行根据github actions的资源进行排队，并不是百分百按指定的时间进行运行，请知悉。
+9. cron-job.org 发起请求后，GitHub 还需要排队启动 runner，可能有几十秒到几分钟的延迟；但不会像 GitHub 自带 `schedule` 那样在高峰排队一两个小时。
 
 10. 新版本接口有限制，同ip登录过多账号可能会429，请自行测试。
 
 ### 查看执行记录
 
 - 前往 [Actions](../../actions) 可以查看所有工作流的执行历史
-  - `刷步数 #41: Scheduled` 代表是定时任务触发，`刷步数 #33: Manually run by xxx` 代表手动触发
+  - `刷步数 #41: workflow_dispatch` 代表由 cron-job.org 调用 API 触发，`刷步数 #33: Manually run by xxx` 代表在网页上手动触发
 - 点击其中一条记录，可以查看执行详情，这里以 `刷步数` 为例：
   - 详情界面 `Jobs` 可以查看到一个 `build` ，点击它查看执行步骤
   - 执行步骤中主要关注 `开始` ，点击 `开始` 展开详情
   - 展开后便可以查看到执行日志，如果执行成功，则会显示每个账号当前随机的步数是多少
   - 如果执行失败，则需要根据实际情况分析具体失败原因
-- 对于随机Cron的工作流 `Random Cron`，它会在 `刷步数` 执行成功后触发，执行后会更新cron表达式创建随机的分钟值，然后提交到git仓库。这一步失败的主要原因有：
-  - `PAT` Secret变量，也就是个人token设置的不正确
-  - `CRON_HOURS` Variable变量设置的不正确，需要逗号分隔的小时字符串例如：`1,3,4,5,6,7` 。不要添加奇奇怪怪的东西
-  - 其他请见执行日志
-- 随机Cron运行完毕后可以查看 `cron_change_time` 文件的内容，记录了触发方式、当前触发时间、cron表达式信息、下一次定时触发时间等信息，示例如下：
+- 工作流 `执行记录`（原 `Random Cron`）会在 `刷步数` 执行成功后触发，把本次触发方式和时间写入 `cron_change_time` 并提交。这一步失败的主要原因是 `PAT` Secret 配置不正确，其余请见执行日志。
+- 运行完毕后可以查看 `cron_change_time` 文件的内容，示例如下：
   ```log
   trigger by: workflow_run
+  schedule by: cron-job.org (Asia/Shanghai)
   current system time:
-  UTC: 23-06-03 12:56:53
-  北京时间: 23-06-03 20:56:53
-  current cron:
-  UTC时间: '48 1,4,7,10,12,14 * * *'
-  北京时间: '48 9,12,15,18,20,22 * * *'
-  next cron:
-  UTC时间: '37 1,4,7,10,12,14 * * *'
-  北京时间: '37 9,12,15,18,20,22 * * *'
-  next exec time: UTC(14:37) 北京时间(22:37)
+  UTC: 26-12-02 02:13:05
+  北京时间: 26-12-02 10:13:05
   ```
+- 如果 cron-job.org 的任务没有按预期触发，先在 cron-job.org 的 `History` 里看请求返回码：`200` 表示 GitHub 已接受触发；`401/403` 检查 token 权限或是否过期，`404` 检查仓库名 / workflow 文件名 / 分支名。
