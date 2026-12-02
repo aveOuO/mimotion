@@ -15,7 +15,8 @@ jobs:
         with:
           token: ${{ secrets.PAT }} #此处PAT需要申请，教程详见：README
       - name: 打印触发时间（北京时间）
-        run: TZ=Asia/Shanghai date '+触发时间(北京时间): %Y-%m-%d %H:%M:%S'
+        run: |
+          TZ=Asia/Shanghai date '+触发时间(北京时间) %Y-%m-%d %H:%M:%S'
       - name: Update system and install zsh
         run: |
           sudo -E apt-get -qq update
